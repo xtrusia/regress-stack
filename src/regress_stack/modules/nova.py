@@ -60,6 +60,17 @@ NOVA_CONTROL_PACKAGES = (
     "spice-html5",
 )
 
+TEST_EXCLUDE_REGEXES: list[str] = []
+# A hard reboot or rebuild right after the first SSH login can cut power
+# before the guest has written its new SSH host keys to disk. They come back
+# empty, sshd never starts again, and cloud-init does not regenerate them
+# (https://github.com/canonical/cloud-init/issues/5305). Tempest hits that
+# window every time on arm64; amd64 does not.
+ARM64_EXCLUDE_REGEXES = [
+    r"ServerActionsTestJSON\.test_reboot_server_hard\b",
+    r"ServerActionsTestJSON\.test_rebuild_server\b",
+]
+
 LOG = logging.getLogger(__name__)
 
 CONF = "/etc/nova/nova.conf"
@@ -377,6 +388,15 @@ def _ensure_metadata_site() -> None:
     )
     if not (APACHE_SITES_ENABLED / NOVA_METADATA_SITE_NAME).exists():
         core_utils.run("a2ensite", [NOVA_METADATA_SITE_NAME])
+
+
+def configure_tempest(tempest_conf: pathlib.Path):
+    """Exclude the Tempest tests that cannot pass on this architecture."""
+    if core_utils.machine() != "arm64":
+        return
+    for regex in ARM64_EXCLUDE_REGEXES:
+        if regex not in TEST_EXCLUDE_REGEXES:
+            TEST_EXCLUDE_REGEXES.append(regex)
 
 
 def _compute_settings() -> list[tuple[str, str, str]]:

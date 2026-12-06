@@ -27,6 +27,21 @@ def test_compute_settings_on_amd64(monkeypatch):
     assert nova._compute_settings() == [("libvirt", "virt_type", "kvm")]
 
 
+def test_configure_tempest_excludes_reboot_tests_on_arm64(tmp_path, monkeypatch):
+    monkeypatch.setattr(nova, "TEST_EXCLUDE_REGEXES", [])
+    monkeypatch.setattr(nova.core_utils, "machine", lambda: "arm64")
+    nova.configure_tempest(tmp_path / "tempest.conf")
+    nova.configure_tempest(tmp_path / "tempest.conf")
+    assert nova.TEST_EXCLUDE_REGEXES == nova.ARM64_EXCLUDE_REGEXES
+
+
+def test_configure_tempest_keeps_reboot_tests_on_amd64(tmp_path, monkeypatch):
+    monkeypatch.setattr(nova, "TEST_EXCLUDE_REGEXES", [])
+    monkeypatch.setattr(nova.core_utils, "machine", lambda: "amd64")
+    nova.configure_tempest(tmp_path / "tempest.conf")
+    assert nova.TEST_EXCLUDE_REGEXES == []
+
+
 def test_using_sudo_rs(monkeypatch):
     monkeypatch.setattr(
         nova.subprocess,
