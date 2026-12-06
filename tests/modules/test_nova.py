@@ -11,6 +11,21 @@ def test_nova_packages_include_qemu_spice_support():
     assert "qemu-system-modules-spice" in nova.determine_packages()
 
 
+def test_compute_settings_force_config_drive_on_arm64(monkeypatch):
+    monkeypatch.setattr(nova, "virt_type", lambda: "kvm")
+    monkeypatch.setattr(nova.core_utils, "machine", lambda: "arm64")
+    assert nova._compute_settings() == [
+        ("libvirt", "virt_type", "kvm"),
+        ("DEFAULT", "force_config_drive", "true"),
+    ]
+
+
+def test_compute_settings_on_amd64(monkeypatch):
+    monkeypatch.setattr(nova, "virt_type", lambda: "kvm")
+    monkeypatch.setattr(nova.core_utils, "machine", lambda: "amd64")
+    assert nova._compute_settings() == [("libvirt", "virt_type", "kvm")]
+
+
 def test_using_sudo_rs(monkeypatch):
     monkeypatch.setattr(
         nova.subprocess,

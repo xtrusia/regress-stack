@@ -136,9 +136,9 @@ def setup():
         ]
     rabbit_user, rabbit_pass = rabbitmq.ensure_service(SERVICE)
     username, password = keystone.ensure_service_account(SERVICE, SERVICE_TYPE, url())
-    libvirt_settings = []
+    compute_settings = []
     if runs_compute:
-        libvirt_settings = [("libvirt", "virt_type", virt_type())]
+        compute_settings = _compute_settings()
     module_utils.cfg_set(
         CONF,
         *database_settings,
@@ -187,7 +187,7 @@ def setup():
                 "keymap": "en-us",
             },
         ),
-        *libvirt_settings,
+        *compute_settings,
         ("os_vif_ovs", "ovsdb_connection", topology.ovsdb_connection()),
     )
     _ensure_questing_compat()
@@ -377,6 +377,16 @@ def _ensure_metadata_site() -> None:
     )
     if not (APACHE_SITES_ENABLED / NOVA_METADATA_SITE_NAME).exists():
         core_utils.run("a2ensite", [NOVA_METADATA_SITE_NAME])
+
+
+def _compute_settings() -> list[tuple[str, str, str]]:
+    settings = [("libvirt", "virt_type", virt_type())]
+    # nova sets the "OpenStack Nova" SMBIOS product name only on x86 guests
+    # (LP: #1663304), so cloud-init in an aarch64 guest does not detect
+    # OpenStack and never configures the network unless it has a config drive.
+    if core_utils.machine() == "arm64":
+        settings.append(("DEFAULT", "force_config_drive", "true"))
+    return settings
 
 
 def virt_type() -> str:
