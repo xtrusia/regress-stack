@@ -34,8 +34,13 @@ jobs:
     - name: Run unit-tests
       run: uv run py.test
 
+  # These jobs need self-hosted runners with nested virtualization. A fork has
+  # none unless it registers its own and sets the SELF_HOSTED_RUNNERS variable,
+  # so its pull requests would otherwise wait for a runner that never comes.
   functional-tests:
+    if: ${{ !github.event.repository.fork || vars.SELF_HOSTED_RUNNERS == 'true' }}
     uses: ./.github/workflows/functional-tests.yaml
 
   multinode-tests:
+    if: ${{ !github.event.repository.fork || vars.SELF_HOSTED_RUNNERS == 'true' }}
     uses: ./.github/workflows/multinode-tests.yaml
