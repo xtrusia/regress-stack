@@ -173,3 +173,16 @@ def _mock_lscpu(monkeypatch, architecture, vendor_id, flags=""):
 def test_hw_virt_supported_on_ppc64le(monkeypatch):
     _mock_lscpu(monkeypatch, "ppc64le", "IBM")
     assert nova._is_hw_virt_supported() is True
+
+
+def test_hw_virt_supported_on_aarch64(monkeypatch):
+    _mock_lscpu(monkeypatch, "aarch64", "Apple")
+    assert nova._is_hw_virt_supported() is True
+
+
+def test_virt_type_on_aarch64_follows_kvm_device(monkeypatch):
+    _mock_lscpu(monkeypatch, "aarch64", "ARM")
+    monkeypatch.setattr(nova, "_is_kvm_api_available", lambda: False)
+    assert nova.virt_type() == "qemu"
+    monkeypatch.setattr(nova, "_is_kvm_api_available", lambda: True)
+    assert nova.virt_type() == "kvm"
