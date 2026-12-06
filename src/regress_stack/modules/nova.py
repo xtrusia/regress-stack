@@ -414,7 +414,7 @@ def _is_hw_virt_supported() -> bool:
     cpu_info = json.loads(core_utils.run("lscpu", ["-J"]))["lscpu"]
     architecture = next(
         filter(lambda x: x["field"] == "Architecture:", cpu_info), {"data": ""}
-    )["data"].split()
+    )["data"].strip()
     flags = next(filter(lambda x: x["field"] == "Flags:", cpu_info), None)
     if flags is not None:
         flags = flags["data"].split()
