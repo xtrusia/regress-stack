@@ -1,6 +1,7 @@
 # Copyright 2025 - Canonical Ltd
 # SPDX-License-Identifier: GPL-3.0-only
 
+import json
 import subprocess
 
 
@@ -154,3 +155,34 @@ def test_determine_packages_adds_spice_module_when_available(monkeypatch):
 def test_determine_packages_without_spice_module(monkeypatch):
     monkeypatch.setattr(nova.core_apt, "get_cache", lambda: {})
     assert nova.determine_packages() == nova.BASE_PACKAGES
+
+
+def _mock_lscpu(monkeypatch, architecture, vendor_id, flags=""):
+    output = {
+        "lscpu": [
+            {"field": "Architecture:", "data": architecture},
+            {"field": "Vendor ID:", "data": vendor_id},
+            {"field": "Flags:", "data": flags},
+        ]
+    }
+    monkeypatch.setattr(
+        nova.core_utils, "run", lambda *_args, **_kwargs: json.dumps(output)
+    )
+
+
+def test_hw_virt_supported_on_ppc64le(monkeypatch):
+    _mock_lscpu(monkeypatch, "ppc64le", "IBM")
+    assert nova._is_hw_virt_supported() is True
+
+
+def test_hw_virt_supported_on_aarch64(monkeypatch):
+    _mock_lscpu(monkeypatch, "aarch64", "Apple")
+    assert nova._is_hw_virt_supported() is True
+
+
+def test_virt_type_on_aarch64_follows_kvm_device(monkeypatch):
+    _mock_lscpu(monkeypatch, "aarch64", "ARM")
+    monkeypatch.setattr(nova, "_is_kvm_api_available", lambda: False)
+    assert nova.virt_type() == "qemu"
+    monkeypatch.setattr(nova, "_is_kvm_api_available", lambda: True)
+    assert nova.virt_type() == "kvm"

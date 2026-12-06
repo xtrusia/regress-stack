@@ -414,7 +414,7 @@ def _is_hw_virt_supported() -> bool:
     cpu_info = json.loads(core_utils.run("lscpu", ["-J"]))["lscpu"]
     architecture = next(
         filter(lambda x: x["field"] == "Architecture:", cpu_info), {"data": ""}
-    )["data"].split()
+    )["data"].strip()
     flags = next(filter(lambda x: x["field"] == "Flags:", cpu_info), None)
     if flags is not None:
         flags = flags["data"].split()
@@ -427,6 +427,11 @@ def _is_hw_virt_supported() -> bool:
     # support on ppc64 LE or BE.
     if architecture in ["ppc64", "ppc64le"]:
         return True
+    # KVM/arm64 has no CPU flag for it, and the kernel only creates /dev/kvm
+    # when it can run guests, which inside a VM needs nested virtualization
+    # from the host, so let _is_kvm_api_available() decide.
+    elif architecture == "aarch64":
+        return True
     elif vendor_id is not None and flags is not None:
         if vendor_id == "AuthenticAMD" and "svm" in flags:
             return True
@@ -434,14 +439,6 @@ def _is_hw_virt_supported() -> bool:
             return True
         elif vendor_id == "IBM/S390" and "sie" in flags:
             return True
-        elif vendor_id == "ARM":
-            # ARM 8.3-A added nested virtualization support but it is yet
-            # to land upstream https://lwn.net/Articles/812280/ at the time
-            # of writing (Nov 2020).
-            LOG.warning(
-                "Nested virtualization is not supported on ARM - will use emulation"
-            )
-            return False
         else:
             LOG.warning(
                 "Unable to determine hardware virtualization"
