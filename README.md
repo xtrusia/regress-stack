@@ -105,6 +105,11 @@ extension and commit both files:
 gh extension install github/gh-aw
 gh aw compile ci-doctor
 ```
+## Multinode testing
+
+Explicit deployment profiles, node-specific preseeds, and deployment readiness
+are described in [the multinode guide](docs/multinode.md). The guide separates
+local setup, deployment readiness, and external HA acceptance.
 
 ## Contributing
 

@@ -4,7 +4,9 @@
 import json
 import logging
 
+from regress_stack import topology
 from regress_stack.core import utils as core_utils
+from regress_stack.roles import Role
 
 LOG = logging.getLogger(__name__)
 
@@ -20,7 +22,10 @@ def setup():
 
 
 def transport_url(username: str, password: str):
-    return f"rabbit://{username}:{password}@localhost:5672/{VHOST}"
+    hosts = ",".join(
+        f"{username}:{password}@{host}:5672" for host in topology.messaging_hosts()
+    )
+    return f"rabbit://{hosts}/{VHOST}"
 
 
 def ensure_vhost(name: str):
@@ -33,6 +38,8 @@ def ensure_vhost(name: str):
 
 
 def ensure_service(name: str):
+    if topology.explicit():
+        return topology.messaging_account(name)
     password = "changeme"
     ensure_user(name, password)
     ensure_permissions(name, VHOST)
@@ -53,3 +60,8 @@ def ensure_permissions(user: str, vhost: str):
     core_utils.run(
         "rabbitmqctl", ["set_permissions", "--vhost", vhost, user, ".*", ".*", ".*"]
     )
+
+
+EXPLICIT_ROLES: dict[str, Role] = {
+    "controller": Role(("utils",), configured_by="recipe"),
+}

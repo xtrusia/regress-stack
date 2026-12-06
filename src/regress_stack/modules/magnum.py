@@ -7,6 +7,7 @@ import subprocess
 
 import tenacity
 
+from regress_stack import topology
 from regress_stack.core import apt
 from regress_stack.core import utils as core_utils
 from regress_stack.modules import (
@@ -20,6 +21,7 @@ from regress_stack.modules import (
     rabbitmq,
 )
 from regress_stack.modules import utils as module_utils
+from regress_stack.roles import Role
 
 DEPENDENCIES = {keystone, mysql, rabbitmq, nova, neutron, heat, cinder, glance}
 CONDUCTOR = "magnum-conductor"
@@ -28,8 +30,6 @@ LOGS = ["/var/log/magnum/"]
 
 CONF = "/etc/magnum/magnum.conf"
 AUTH_POLICY = "/etc/magnum/keystone_auth_default_policy.json"
-# Containers inside the coreos VM don't have DNS resolution necessarily working right
-URL = f"http://{core_utils.my_ip()}:9511/v1"
 SERVICE = "magnum"
 SERVICE_TYPE = "container-infra"
 
@@ -129,13 +129,20 @@ AUTH_POLICY_TPL = """
 """
 
 
+def url() -> str:
+    # Containers inside the coreos VM don't have DNS resolution necessarily working right
+    return topology.service_url(9511, "/v1")
+
+
 def setup():
     db_user, db_pass = mysql.ensure_service(SERVICE)
     rabbit_user, rabbit_pass = rabbitmq.ensure_service(SERVICE)
-    username, password = keystone.ensure_service_account(SERVICE, SERVICE_TYPE, URL)
+    username, password = keystone.ensure_service_account(SERVICE, SERVICE_TYPE, url())
     domain = keystone.ensure_domain(SERVICE)
     magnum_domain_admin = keystone.ensure_user(
-        MAGNUM_DOMAIN_ADMIN, MAGNUM_ADMIN_DOMAIN_PASSWORD, domain.id
+        MAGNUM_DOMAIN_ADMIN,
+        topology.secret("magnum/domain", MAGNUM_ADMIN_DOMAIN_PASSWORD),
+        domain.id,
     )
     keystone.grant_domain_role(magnum_domain_admin, keystone.admin_role(), domain)
     module_utils.cfg_set(
@@ -162,14 +169,16 @@ def setup():
             {
                 "trustee_domain_name": SERVICE,
                 "trustee_domain_admin_name": MAGNUM_DOMAIN_ADMIN,
-                "trustee_domain_admin_password": MAGNUM_ADMIN_DOMAIN_PASSWORD,
+                "trustee_domain_admin_password": topology.secret(
+                    "magnum/domain", MAGNUM_ADMIN_DOMAIN_PASSWORD
+                ),
                 # cluster user trust necessary if using cinder for volumes
                 "cluster_user_trust": "true",
             },
         ),
     )
     pathlib.Path(AUTH_POLICY).write_text(AUTH_POLICY_TPL)
-    core_utils.sudo("magnum-db-manage", ["upgrade"], user=SERVICE)
+    topology.shared_sudo("magnum-db-manage", ["upgrade"], user=SERVICE)
     core_utils.restart_service("magnum-api")
     core_utils.restart_service("magnum-conductor")
 
@@ -264,3 +273,8 @@ def _download(url: str, filename: str, cwd: str):
     stalled handshake waits 15 minutes before failing.
     """
     core_utils.run("wget", ["--timeout=60", "-O", filename, url], cwd=cwd)
+
+
+EXPLICIT_ROLES: dict[str, Role] = {
+    "controller": Role(("heat", "cinder", "glance", "nova")),
+}
