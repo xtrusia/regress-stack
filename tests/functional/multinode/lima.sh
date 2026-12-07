@@ -221,6 +221,25 @@ ready() {
     return 1
 }
 
+# Show the Tempest totals and failed test names in the job log. The private
+# log holds tracebacks and HTTP bodies, so only lines that the result filter
+# from regress_stack.core.results accepts are printed.
+test_() {
+    local status=0
+    run node1-tempest 7200 guest node1 bash /root/multinode-guest.sh test || status=$?
+    python3 - "$ROOT/src" "$work/logs/node1-tempest.stdout" <<'PY' || true
+import sys
+sys.path.insert(0, sys.argv[1])
+from regress_stack.core.results import result_line
+with open(sys.argv[2], errors="replace") as stream:
+    for line in stream:
+        output = result_line(line)
+        if output and (not output.startswith("{") or output.endswith("FAILED")):
+            print(output)
+PY
+    return "$status"
+}
+
 stop_() {
     local name
     for name in "$(vm node3)" "$(vm node2)" "$(vm node1)" "$router"; do
@@ -244,7 +263,7 @@ case "$phase" in
     install) install_ ;;
     setup) setup ;;
     ready|ready-after) ready ;;
-    test) run node1-tempest 7200 guest node1 bash /root/multinode-guest.sh test ;;
+    test) test_ ;;
     stop) stop_ ;;
     delete) delete_ ;;
     *) echo "Unknown phase: $phase" >&2; exit 2 ;;
