@@ -28,7 +28,8 @@ case "$1" in
         chmod 0755 "$policy"
         apt-get update
         apt-get install -y python3-apt python3-networkx python3-pyroute2 \
-            python3-openstackclient python3-yaml python3-click crudini
+            python3-openstackclient python3-yaml python3-click \
+            python3-tenacity crudini
         # Only stdout contains package names. CLI diagnostics stay on stderr.
         packages=$(python3 -m regress_stack packages \
             --inventory /root/inventory.json --node "$node")
