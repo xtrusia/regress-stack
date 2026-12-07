@@ -187,6 +187,24 @@ def test_determine_packages_without_spice_module(monkeypatch):
     assert nova.determine_packages() == nova.BASE_PACKAGES
 
 
+def test_arm64_packages_add_vga_rom(monkeypatch):
+    monkeypatch.setattr(nova.core_utils, "machine", lambda: "arm64")
+    monkeypatch.setattr(
+        nova.core_apt, "get_cache", lambda: {nova.VGA_ROM_PACKAGE: object()}
+    )
+    assert nova.determine_packages() == [*nova.BASE_PACKAGES, nova.VGA_ROM_PACKAGE]
+    assert nova.compute_packages() == ["nova-compute", nova.VGA_ROM_PACKAGE]
+
+
+def test_amd64_packages_skip_vga_rom(monkeypatch):
+    monkeypatch.setattr(nova.core_utils, "machine", lambda: "amd64")
+    monkeypatch.setattr(
+        nova.core_apt, "get_cache", lambda: {nova.VGA_ROM_PACKAGE: object()}
+    )
+    assert nova.VGA_ROM_PACKAGE not in nova.determine_packages()
+    assert nova.VGA_ROM_PACKAGE not in nova.compute_packages()
+
+
 def _mock_lscpu(monkeypatch, architecture, vendor_id, flags=""):
     output = {
         "lscpu": [
