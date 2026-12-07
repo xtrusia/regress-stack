@@ -1,0 +1,85 @@
+name: Mac Multinode Tests
+
+# Runs the arm64 hyperconverged multinode test on a self-hosted Mac with
+# Lima (tests/functional/multinode/lima.sh). Set the repository variable
+# MAC_RUNNER to "true" once such a runner is registered; without it the job
+# is skipped instead of waiting for a runner that never comes.
+#
+# The runner is a personal machine. This job only runs code from this
+# repository's own branches, never a pull request from another fork. A fork
+# pull request can rewrite this file, so the repository must also require
+# approval before workflows from outside contributors run.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The Lima networks and node addresses are fixed, so runs must not overlap,
+# also not with a manual lima.sh run on the same Mac.
+concurrency:
+  group: mac-multinode
+  cancel-in-progress: false
+
+jobs:
+  arm64-hyperconverged:
+    if: >-
+      vars.MAC_RUNNER == 'true' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, macOS, ARM64, regress-stack-lima]
+    timeout-minutes: 180
+    env:
+      MULTINODE_PREFIX: rsci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Define private working directory
+        run: |
+          printf 'MULTINODE_WORK_DIR=%s\n' \
+            "$RUNNER_TEMP/regress-multinode-${{ github.run_id }}-${{ github.run_attempt }}" \
+            >> "$GITHUB_ENV"
+
+      - name: Remove VMs left by an interrupted run
+        run: bash tests/functional/multinode/lima.sh delete
+
+      - name: Create router and node VMs
+        timeout-minutes: 30
+        run: bash tests/functional/multinode/lima.sh create
+
+      - name: Copy source and inventory
+        timeout-minutes: 15
+        run: bash tests/functional/multinode/lima.sh provision
+
+      - name: Install node packages
+        timeout-minutes: 45
+        run: bash tests/functional/multinode/lima.sh install
+
+      - name: Bootstrap and join controllers
+        timeout-minutes: 45
+        run: bash tests/functional/multinode/lima.sh setup
+
+      - name: Check all controllers are ready
+        timeout-minutes: 16
+        run: bash tests/functional/multinode/lima.sh ready
+
+      - name: Run Tempest
+        timeout-minutes: 65
+        run: bash tests/functional/multinode/lima.sh test
+
+      - name: Check readiness after Tempest
+        timeout-minutes: 16
+        run: bash tests/functional/multinode/lima.sh ready-after
+
+      # Step logs stay in the private working directory because they hold
+      # deployment secrets; they are removed with it.
+      - name: Delete VMs and private state
+        if: always()
+        run: |
+          bash tests/functional/multinode/lima.sh delete
+          rm -rf -- "${MULTINODE_WORK_DIR:?}"
