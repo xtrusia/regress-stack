@@ -198,6 +198,7 @@ def test_bootstrap_setup_export_is_last(context, tmp_path, monkeypatch):
     monkeypatch.setattr(setup.common, "done", lambda _: False)
     monkeypatch.setattr(setup.common, "mark", lambda name: order.append(name))
     monkeypatch.setattr(setup.utils, "mark_setup", Mock())
+    monkeypatch.setattr(setup.services, "stop_unconfigured", Mock())
     for name in (
         "database",
         "access",

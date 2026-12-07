@@ -637,6 +637,7 @@ def test_keystone_preparation_starts_cache(context, monkeypatch, tmp_path):
     monkeypatch.setattr(common, "write", Mock())
     monkeypatch.setattr(services, "Path", lambda _: tmp_path)
     monkeypatch.setattr(services.shutil, "chown", Mock())
+    monkeypatch.setattr(services, "APACHE_CONFIG_DIRS", ())
     with activate(context):
         services.prepare("keystone")
     run.assert_any_call("systemctl", ["start", "memcached"])
