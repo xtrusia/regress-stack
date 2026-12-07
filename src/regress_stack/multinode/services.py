@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import importlib
 from pathlib import Path
+import pwd
 import re
 import shutil
 
@@ -118,11 +119,15 @@ def _prepare_nova(context: Context) -> None:
     )
     if not context.runs_compute:
         return
+    _configure_migration(context)
     common.run("systemctl", ["start", "libvirtd"])
     settings = [
         # Caracal's native os-vif driver opens OVSDB without privsep.
         # Its packaged vsctl driver uses the existing rootwrap helper.
         ("os_vif_ovs", "ovsdb_interface", "vsctl"),
+        # Sources reach this host's libvirt and QEMU on the management network.
+        ("libvirt", "live_migration_scheme", "tcp"),
+        ("libvirt", "live_migration_inbound_addr", context.local.address),
     ]
     if "ceph" not in context.deployment.disabled_modules:
         settings.extend(
@@ -133,6 +138,74 @@ def _prepare_nova(context: Context) -> None:
             )
         )
     utils.cfg_set(CONFIGS["nova"], *settings)
+
+
+LIBVIRTD_CONF = Path("/etc/libvirt/libvirtd.conf")
+LIBVIRT_TCP_DROPIN = Path(
+    "/etc/systemd/system/libvirtd-tcp.socket.d/regress-stack.conf"
+)
+
+
+def _configure_migration(context: Context) -> None:
+    if len(context.deployment.compute_nodes) >= 2:
+        _allow_migration_ssh(context)
+        _listen_for_live_migration(context)
+
+
+def _allow_migration_ssh(context: Context) -> None:
+    """Let nova on each compute run resize and migration commands on its peers.
+
+    nova creates the instance directory on the destination and copies local
+    instance files over SSH as its own user, with BatchMode on.
+    """
+    nova = pwd.getpwnam("nova")
+    ssh = Path(nova.pw_dir) / ".ssh"
+    ssh.mkdir(mode=0o700, exist_ok=True)
+    shutil.chown(ssh, user="nova", group=nova.pw_gid)
+    key = ssh / "id_ed25519"
+    common.write(key, context.secret("nova/ssh-key"), user="nova")
+    public = common.run("ssh-keygen", ["-y", "-f", str(key)]).strip()
+    common.write(
+        ssh / "authorized_keys",
+        f'from="{context.deployment.management_cidr}",restrict {public}\n',
+        user="nova",
+    )
+    # Peers join at different times, so their host keys are not known yet.
+    # Accept a new key on first use and still reject a changed one.
+    peers = " ".join(
+        name
+        for node in context.deployment.compute_nodes
+        for name in (node.name, node.address)
+    )
+    common.write(
+        ssh / "config",
+        f"Host {peers}\n    StrictHostKeyChecking accept-new\n",
+        user="nova",
+    )
+    # The package gives nova a nologin shell, which refuses every command.
+    common.run("usermod", ["--shell", "/bin/sh", "nova"])
+
+
+def _listen_for_live_migration(context: Context) -> None:
+    """Accept libvirt connections from peer computes on the management address.
+
+    The test network is private to the deployment, so libvirt accepts
+    unauthenticated TCP there, as nova's default qemu+tcp migration URI needs.
+    """
+    original = LIBVIRTD_CONF.read_text()
+    lines = [
+        line for line in original.splitlines() if not re.match(r"\s*auth_tcp\s*=", line)
+    ]
+    LIBVIRTD_CONF.write_text("\n".join([*lines, 'auth_tcp = "none"']) + "\n")
+    common.write(
+        LIBVIRT_TCP_DROPIN,
+        f"[Socket]\nListenStream=\nListenStream={context.local.address}:16509\n",
+        mode=0o644,
+    )
+    common.run("systemctl", ["daemon-reload"])
+    # libvirtd must not be running when a new listening socket is added.
+    common.run("systemctl", ["stop", "libvirtd.service"])
+    common.run("systemctl", ["enable", "--now", "libvirtd-tcp.socket"])
 
 
 def _prepare_cinder(context: Context) -> None:

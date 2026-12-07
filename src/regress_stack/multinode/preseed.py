@@ -6,7 +6,9 @@ from __future__ import annotations
 import base64
 from collections.abc import Callable
 import os
+from pathlib import Path
 import secrets
+import tempfile
 import uuid
 
 from regress_stack.core.deployment import Context, Secret
@@ -44,6 +46,16 @@ def _ceph_key() -> str:
     return common.run("ceph-authtool", ["--gen-print-key"]).strip()
 
 
+def _ssh_key() -> str:
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "key"
+        common.run(
+            "ssh-keygen",
+            ["-q", "-t", "ed25519", "-N", "", "-C", "nova-migration", "-f", str(path)],
+        )
+        return path.read_text()
+
+
 def generate(context: Context) -> dict[str, str]:
     """Generate every deployment secret on the bootstrap node."""
     deployment = context.deployment
@@ -73,6 +85,8 @@ def generate(context: Context) -> dict[str, str]:
         "coordination/implementation": coordination.implementation,
         "barbican/kek": _key,
         "heat/auth_encryption_key": lambda: secrets.token_hex(16),
+        # Computes run nova's resize and cold migration commands over SSH.
+        "nova/ssh-key": _ssh_key,
         **{
             f"keystone/{directory}/{number}": _key
             for directory in ("fernet-keys", "credential-keys")
@@ -112,6 +126,7 @@ def contributions(context: Context) -> dict[str, Secret]:
         "ceph/rbd_uuid",
         "ceph/client.volumes",
         "cinder/service-type",
+        "nova/ssh-key",
     }
     result: dict[str, Secret] = {}
     for key, value in context.values.items():

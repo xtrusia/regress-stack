@@ -73,3 +73,19 @@ def test_compute_role_and_control_profile(context, compute):
         assert topology.is_controller() and not topology.runs_compute()
         assert not topology.spice_console_enabled()
         assert not topology.distributed_floating_ips()
+
+
+def test_migrations_need_two_computes(context):
+    from regress_stack.core.deployment import activate
+
+    with activate(context):
+        assert topology.migrations_available()
+    single = dataclasses.replace(
+        context,
+        deployment=dataclasses.replace(
+            context.deployment, profile="control", computes=context.deployment.computes
+        ),
+    )
+    with activate(single):
+        assert not topology.migrations_available()
+    assert not topology.migrations_available()

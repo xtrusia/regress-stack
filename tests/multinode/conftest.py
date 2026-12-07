@@ -56,3 +56,17 @@ def peer(context):
 @pytest.fixture
 def compute(context):
     return dataclasses.replace(context, local_name="compute1")
+
+
+@pytest.fixture(autouse=True)
+def no_host_migration_setup(request, monkeypatch):
+    """Keep recipe tests away from the host's nova user, libvirt and ssh-keygen.
+
+    Tests of the migration helpers call them directly; a test named
+    test_real_* keeps the real key generator.
+    """
+    from regress_stack.multinode import preseed, services
+
+    monkeypatch.setattr(services, "_configure_migration", lambda context: None)
+    if not request.node.name.startswith("test_real_"):
+        monkeypatch.setattr(preseed, "_ssh_key", lambda: "ssh_key_secret")
