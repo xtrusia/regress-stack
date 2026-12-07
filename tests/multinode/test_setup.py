@@ -21,6 +21,7 @@ def test_setup_dispatches_roles_before_export(context, tmp_path, monkeypatch):
     monkeypatch.setattr(setup.common, "done", lambda _: False)
     monkeypatch.setattr(setup.common, "mark", lambda name: order.append(name))
     monkeypatch.setattr(setup.utils, "mark_setup", Mock())
+    monkeypatch.setattr(setup.services, "stop_unconfigured", Mock())
     for name in (
         "database",
         "access",
