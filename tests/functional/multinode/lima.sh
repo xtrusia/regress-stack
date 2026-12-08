@@ -126,6 +126,20 @@ EOF
     on "$name" netplan apply
 }
 
+# Jammy's 5.15 kernel oopses in KVM under Apple's nested virtualization when
+# qemu reads the vCPU cache registers; the HWE kernel does not.
+use_hwe_kernel() {  # use_hwe_kernel NODE
+    # The test is expanded in the guest.
+    # shellcheck disable=SC2016
+    guest "$1" bash -c \
+        '. /etc/os-release; [[ $VERSION_CODENAME == jammy && $(uname -r) == 5.15.* ]]' \
+        || return 0
+    guest "$1" env DEBIAN_FRONTEND=noninteractive bash -c \
+        'apt-get -q update && apt-get -qy install linux-generic-hwe-22.04' &&
+        limactl stop "$(vm "$1")" &&
+        limactl start --tty=false "$(vm "$1")"
+}
+
 create() {
     mkdir -m 0700 -p "$work/logs"
     git -C "$ROOT" rev-parse "$commit" > "$work/commit"
@@ -165,6 +179,7 @@ EOF
         run "$node-net" 600 configure_net "$(vm "$node")" "$node" "$mgmt.1$i/24" \
             lima1 lima2 "" \
             "      routes: [{to: $prov.0/24, via: $mgmt.254}]"
+        run "$node-kernel" 1800 use_hwe_kernel "$node"
         guest "$node" test -e /dev/kvm
         guest "$node" bash -c "hostname; ip -br addr show lima1; ip -br addr show lima2"
     done
@@ -229,7 +244,7 @@ stop_() {
 }
 
 export prefix mgmt prov image router
-export -f log vm guest on push create_vm mac_of configure_net
+export -f log vm guest on push create_vm mac_of configure_net use_hwe_kernel
 
 delete_() {
     local name
