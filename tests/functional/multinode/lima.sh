@@ -63,8 +63,10 @@ push() {  # push LOCAL NODE DEST MODE
 
 create_vm() {  # create_vm NAME CPUS MEMORY DISK
     if limactl list -q | grep -qx "$1"; then limactl start --tty=false "$1"; return; fi
+    # Lima copies the Mac's time zone by default; CI and the services assume
+    # UTC. cloud-init applies this setting on every boot.
     limactl create --tty=false --name "$1" --vm-type vz --nested-virt \
-        --cpus "$2" --memory "$3" --disk "$4" --mount-none \
+        --cpus "$2" --memory "$3" --disk "$4" --mount-none --set '.timezone = "UTC"' \
         --network lima:user-v2 --network lima:rsmgmt --network lima:rsprov "$image"
     limactl start --tty=false "$1"
 }
