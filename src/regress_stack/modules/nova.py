@@ -79,6 +79,15 @@ MIGRATION_TEMPEST_SETTINGS = [
     ("compute-feature-enabled", "block_migration_for_live_migration", "false"),
     ("compute-feature-enabled", "volume_backed_live_migration", "true"),
 ]
+# Tempest 42.0.0 measures metadata downtime during the live migration
+# scenario. It starts the meter over SSH with "script > log &", which leaves
+# stderr on the channel, so sshd in the Ubuntu guest image keeps the command
+# open until the endless script exits, and the test times out before it
+# migrates (tempest/common/utils/net_downtime.py, run_metadata_script).
+TEMPEST_METADATA_METER = (42, 0, 0)
+METADATA_METER_EXCLUDE_REGEXES = [
+    r"test_network_advanced_server_ops\.\S+\.test_server_connectivity_live_migration\b",
+]
 # A hard reboot or rebuild right after the first SSH login can cut power
 # before the guest has written its new SSH host keys to disk. They come back
 # empty, sshd never starts again, and cloud-init does not regenerate them
@@ -415,11 +424,23 @@ def configure_tempest(tempest_conf: pathlib.Path):
         for regex in MIGRATION_INCLUDE_REGEXES:
             if regex not in TEST_INCLUDE_REGEXES:
                 TEST_INCLUDE_REGEXES.append(regex)
+        if _tempest_has_metadata_meter():
+            for regex in METADATA_METER_EXCLUDE_REGEXES:
+                if regex not in TEST_EXCLUDE_REGEXES:
+                    TEST_EXCLUDE_REGEXES.append(regex)
     if core_utils.machine() != "arm64":
         return
     for regex in ARM64_EXCLUDE_REGEXES:
         if regex not in TEST_EXCLUDE_REGEXES:
             TEST_EXCLUDE_REGEXES.append(regex)
+
+
+def _tempest_has_metadata_meter() -> bool:
+    version = core_utils.tempest_version()
+    if version is None:
+        LOG.warning("Could not determine the Tempest version, assuming no meter")
+        return False
+    return version >= TEMPEST_METADATA_METER
 
 
 def _compute_settings() -> list[tuple[str, str, str]]:
