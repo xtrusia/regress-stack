@@ -51,6 +51,11 @@ BASE_PACKAGES = [
 # module package, qemu-system-x86 only recommends it, and apt drops a
 # recommend it cannot install without upgrading packages already present.
 SPICE_MODULE_PACKAGE = "qemu-system-modules-spice"
+# On arm64 libvirt gives guests a virtio-vga display. Jammy's QEMU then loads
+# the vgabios-virtio.bin option ROM, which only seabios ships, and
+# qemu-system-arm does not depend on seabios (LP: #2033905): without it no
+# guest starts.
+VGA_ROM_PACKAGE = "seabios"
 
 NOVA_CONTROL_PACKAGES = (
     "nova-api",
@@ -97,12 +102,12 @@ def url() -> str:
 
 
 def determine_packages(no_tempest: bool = False) -> list[str]:
-    return [*BASE_PACKAGES, *spice_packages()]
+    return [*BASE_PACKAGES, *spice_packages(), *vga_rom_packages()]
 
 
 def compute_packages(no_tempest: bool = False) -> list[str]:
     """Packages for a node that only runs nova-compute."""
-    return ["nova-compute", *spice_packages()]
+    return ["nova-compute", *spice_packages(), *vga_rom_packages()]
 
 
 def controller_role_packages(context: Context, no_tempest: bool) -> list[str]:
@@ -114,6 +119,12 @@ def controller_role_packages(context: Context, no_tempest: bool) -> list[str]:
 
 def compute_role_packages(context: Context, no_tempest: bool) -> list[str]:
     return compute_packages(no_tempest=no_tempest)
+
+
+def vga_rom_packages() -> list[str]:
+    if core_utils.machine() == "arm64" and VGA_ROM_PACKAGE in core_apt.get_cache():
+        return [VGA_ROM_PACKAGE]
+    return []
 
 
 def spice_packages() -> list[str]:
