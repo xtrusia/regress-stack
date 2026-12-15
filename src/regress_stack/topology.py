@@ -100,6 +100,12 @@ def runs_compute() -> bool:
     return ctx is None or ctx.runs_compute
 
 
+def migrations_available() -> bool:
+    """Whether instances can move between computes of this deployment."""
+    ctx = context()
+    return ctx is not None and len(ctx.deployment.compute_nodes) >= 2
+
+
 def _control_profile() -> bool:
     ctx = context()
     return ctx is not None and ctx.deployment.profile is Profile.CONTROL

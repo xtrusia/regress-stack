@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 import json
+import re
 import subprocess
+
+import pytest
 
 
 from regress_stack.modules import nova
@@ -18,6 +21,7 @@ def test_compute_settings_force_config_drive_on_arm64(monkeypatch):
     assert nova._compute_settings() == [
         ("libvirt", "virt_type", "kvm"),
         ("DEFAULT", "force_config_drive", "true"),
+        ("workarounds", "skip_cpu_compare_on_dest", "true"),
     ]
 
 
@@ -33,6 +37,110 @@ def test_configure_tempest_excludes_reboot_tests_on_arm64(tmp_path, monkeypatch)
     nova.configure_tempest(tmp_path / "tempest.conf")
     nova.configure_tempest(tmp_path / "tempest.conf")
     assert nova.TEST_EXCLUDE_REGEXES == nova.ARM64_EXCLUDE_REGEXES
+
+
+def test_configure_tempest_selects_migrations_with_two_computes(tmp_path, monkeypatch):
+    settings = []
+    monkeypatch.setattr(nova, "TEST_INCLUDE_REGEXES", [])
+    monkeypatch.setattr(nova, "TEST_EXCLUDE_REGEXES", [])
+    monkeypatch.setattr(nova.core_utils, "machine", lambda: "amd64")
+    monkeypatch.setattr(nova.topology, "migrations_available", lambda: True)
+    monkeypatch.setattr(nova, "_tempest_has_metadata_meter", lambda: False)
+    monkeypatch.setattr(
+        nova.module_utils, "cfg_set", lambda path, *args: settings.extend(args)
+    )
+    nova.configure_tempest(tmp_path / "tempest.conf")
+    nova.configure_tempest(tmp_path / "tempest.conf")
+    assert nova.TEST_INCLUDE_REGEXES == nova.MIGRATION_INCLUDE_REGEXES
+    assert nova.TEST_EXCLUDE_REGEXES == []
+    assert ("compute-feature-enabled", "live_migration", "true") in settings
+    assert ("compute-feature-enabled", "cold_migration", "true") in settings
+
+
+def test_configure_tempest_excludes_live_migration_with_metadata_meter(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(nova, "TEST_INCLUDE_REGEXES", [])
+    monkeypatch.setattr(nova, "TEST_EXCLUDE_REGEXES", [])
+    monkeypatch.setattr(nova.core_utils, "machine", lambda: "amd64")
+    monkeypatch.setattr(nova.topology, "migrations_available", lambda: True)
+    monkeypatch.setattr(nova, "_tempest_has_metadata_meter", lambda: True)
+    monkeypatch.setattr(nova.module_utils, "cfg_set", lambda *args: None)
+    nova.configure_tempest(tmp_path / "tempest.conf")
+    nova.configure_tempest(tmp_path / "tempest.conf")
+    assert nova.TEST_EXCLUDE_REGEXES == nova.METADATA_METER_EXCLUDE_REGEXES
+    name = (
+        "tempest.scenario.test_network_advanced_server_ops."
+        "TestNetworkAdvancedServerOps.test_server_connectivity_live_migration"
+    )
+    assert re.search(nova.METADATA_METER_EXCLUDE_REGEXES[0], name)
+    assert not re.search(
+        nova.METADATA_METER_EXCLUDE_REGEXES[0], name.replace("live", "cold")
+    )
+
+
+@pytest.mark.parametrize(
+    "version, expected",
+    [((46, 2, 0), True), ((42, 0, 0), True), ((36, 0, 0), False), (None, False)],
+)
+def test_tempest_metadata_meter_version(monkeypatch, version, expected):
+    monkeypatch.setattr(nova.core_utils, "tempest_version", lambda: version)
+    assert nova._tempest_has_metadata_meter() is expected
+
+
+def test_configure_tempest_skips_migrations_on_one_compute(tmp_path, monkeypatch):
+    configure = []
+    monkeypatch.setattr(nova, "TEST_INCLUDE_REGEXES", [])
+    monkeypatch.setattr(nova.core_utils, "machine", lambda: "amd64")
+    monkeypatch.setattr(nova.topology, "migrations_available", lambda: False)
+    monkeypatch.setattr(
+        nova.module_utils, "cfg_set", lambda *args: configure.append(args)
+    )
+    nova.configure_tempest(tmp_path / "tempest.conf")
+    assert nova.TEST_INCLUDE_REGEXES == []
+    assert configure == []
+
+
+@pytest.mark.parametrize(
+    "test_id, selected",
+    [
+        (
+            "tempest.api.compute.admin.test_migrations.MigrationsAdminTest"
+            ".test_cold_migration[id-4bf0be52,compute]",
+            True,
+        ),
+        (
+            "tempest.api.compute.admin.test_live_migration.LiveMigrationTest"
+            ".test_volume_backed_live_migration[id-5071cf17,volume]",
+            True,
+        ),
+        (
+            "tempest.api.compute.servers.test_server_actions.ServerActionsTestJSON"
+            ".test_resize_server_revert[id-c03aab19]",
+            True,
+        ),
+        (
+            "tempest.api.compute.servers.test_server_actions.ServerActionsTestJSON"
+            ".test_resize_server_revert_with_volume_attached[id-fbbf075f,volume]",
+            False,
+        ),
+        (
+            "tempest.scenario.test_network_advanced_server_ops"
+            ".TestNetworkAdvancedServerOps.test_server_connectivity_live_migration"
+            "[compute,id-03fd1562,network,slow]",
+            True,
+        ),
+        (
+            "tempest.scenario.test_network_advanced_server_ops"
+            ".TestNetworkAdvancedServerOps.test_server_connectivity_reboot"
+            "[compute,id-7b6860c2,network]",
+            False,
+        ),
+    ],
+)
+def test_migration_regexes_select_only_migration_tests(test_id, selected):
+    pattern = re.compile("|".join(nova.MIGRATION_INCLUDE_REGEXES))
+    assert bool(pattern.search(test_id)) is selected
 
 
 def test_configure_tempest_keeps_reboot_tests_on_amd64(tmp_path, monkeypatch):

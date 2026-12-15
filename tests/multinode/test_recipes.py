@@ -673,3 +673,87 @@ def test_client_connection_is_cached_per_context_and_phase(context, peer, monkey
             assert keystone.o7k() is not setup
     finally:
         keystone.reset_connection()
+
+
+def test_migration_key_goes_to_every_compute(context, tmp_path):
+    keyed = dataclasses.replace(
+        context, values={**context.values, "nova/ssh-key": "ssh_key_secret"}
+    )
+    keyed.export(tmp_path / "seeds", preseed.contributions(keyed))
+    for node in ("node2", "node3", "compute1"):
+        values = json.loads((tmp_path / f"seeds/{node}.json").read_text())["values"]
+        assert values["nova/ssh-key"] == "ssh_key_secret"
+
+
+def test_real_generated_migration_key_is_an_openssh_private_key():
+    import shutil
+
+    if shutil.which("ssh-keygen") is None:
+        pytest.skip("ssh-keygen is not installed")
+    key = preseed._ssh_key()
+    assert key.startswith("-----BEGIN OPENSSH PRIVATE KEY-----")
+
+
+def test_migration_ssh_trusts_only_the_management_network(
+    context, tmp_path, monkeypatch
+):
+    import types
+
+    from regress_stack.multinode import services
+
+    keyed = dataclasses.replace(
+        context, values={**context.values, "nova/ssh-key": "ssh_key_secret"}
+    )
+    written = {}
+    calls = []
+    monkeypatch.setattr(
+        services.pwd,
+        "getpwnam",
+        lambda name: types.SimpleNamespace(pw_dir=str(tmp_path), pw_gid=0),
+    )
+    monkeypatch.setattr(services.shutil, "chown", Mock())
+    monkeypatch.setattr(
+        common,
+        "write",
+        lambda path, content, **kw: written.update({path.name: content}),
+    )
+
+    def run(command, args=()):
+        calls.append((command, list(args)))
+        return "ssh-ed25519 AAAA nova-migration\n" if command == "ssh-keygen" else ""
+
+    monkeypatch.setattr(common, "run", run)
+    services._allow_migration_ssh(keyed)
+    assert written["id_ed25519"] == "ssh_key_secret"
+    assert written["authorized_keys"] == (
+        'from="192.0.2.0/24",restrict ssh-ed25519 AAAA nova-migration\n'
+    )
+    assert "192.0.2.4" in written["config"]
+    assert "StrictHostKeyChecking accept-new" in written["config"]
+    assert ("usermod", ["--shell", "/bin/sh", "nova"]) in calls
+
+
+def test_live_migration_listener_binds_management_address(
+    context, tmp_path, monkeypatch
+):
+    from regress_stack.multinode import services
+
+    conf = tmp_path / "libvirtd.conf"
+    conf.write_text('#auth_tcp = "sasl"\nauth_tcp = "sasl"\nlisten_tls = 0\n')
+    monkeypatch.setattr(services, "LIBVIRTD_CONF", conf)
+    written = {}
+    calls = []
+    monkeypatch.setattr(
+        common, "write", lambda path, content, **kw: written.update({path: content})
+    )
+    monkeypatch.setattr(common, "run", lambda command, args=(): calls.append(args))
+    services._listen_for_live_migration(context)
+    assert conf.read_text() == (
+        '#auth_tcp = "sasl"\nlisten_tls = 0\nauth_tcp = "none"\n'
+    )
+    assert written[services.LIBVIRT_TCP_DROPIN] == (
+        "[Socket]\nListenStream=\nListenStream=192.0.2.1:16509\n"
+    )
+    assert calls.index(["stop", "libvirtd.service"]) < calls.index(
+        ["enable", "--now", "libvirtd-tcp.socket"]
+    )
